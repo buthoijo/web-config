@@ -1,14 +1,19 @@
+https://r2.code-hub.workers.dev/raw/d08bac0uff4mwq3k82f
+
+Vless worker Api checker netlify
+
+
 // <!--GAMFC-->version base on commit 841ed4e9ff121dde0ed6a56ae800c2e6c4f66056, time is 2024-04-16 18:02:37 UTC<!--GAMFC-END-->.
 // @ts-ignore
 import { connect } from 'cloudflare:sockets';
 
 const listBugs = [
-  'investor.fb.com',
+  'investor.fb.com.',
   'help.twitter.com',
   'poe.garena.com',
   'www.udemy.com',
   'graph.facebook.com',
-  'ffsupporte.poe.garena.com',
+  'suporte.garena.com',
   'live.iflix.com',
   'io.ruangguru.com',
   'data.mt',
@@ -18,7 +23,6 @@ const listBugs = [
   'zaintest.vuclip.com',
   'quiz.int.vidio.com',
   'support.zoom.us',
-  'joss-class.eu.cc',
   'https://t.me/CFVPN_Kuncung',
 ];
 
@@ -55,8 +59,8 @@ const listProxy = [
   { path: '/id30', proxy: '8.215.62.115',    port: 4443,  country: 'ID', isp: 'Alibaba Cloud Singapore' },
 ];
 
-/* ====== API CHECKER BARU ====== */
-const proxyCheckUrl = 'https://cprx.goku7.workers.dev/';
+/* ====== API CHECKER BARU (c-prx.netlify.app) ====== */
+const proxyCheckBaseUrl = 'https://c-prx.netlify.app/api/v1';
 const ROTATE_INTERVAL_MS = 300000;
 
 let proxyIP;
@@ -78,18 +82,18 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
 }
 
 /**
- * Cek status proxy via cprx.goku7.workers.dev
- * Request:  POST  { "ip": "1.2.3.4", "port": "443" }
- * Response: { error: false, proxyip: true/false, delay: "1069 ms", asOrganization: "...", ... }
+ * Cek status proxy via c-prx.netlify.app
+ * Request:  GET  https://c-prx.netlify.app/api/v1?ip=1.2.3.4&port=443
+ * Response: { proxyip: true/false, delay: "844 ms", asOrganization: "...", ... }
  */
 async function checkProxyStatus(ip, port) {
   try {
+    const url = `${proxyCheckBaseUrl}?ip=${encodeURIComponent(ip)}&port=${encodeURIComponent(String(port))}`;
     const resp = await fetchWithTimeout(
-      proxyCheckUrl,
+      url,
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ip, port: String(port) }),
+        method: 'GET',
+        headers: { 'Accept': 'application/json' },
       },
       8000
     );
@@ -567,7 +571,7 @@ async function getAllConfigVless(hostName) {
         <div class="nav-buttons">
             <button class="button" onclick="showContent('vless')">List vless</button>
             <button class="button" onclick="showContent('clash')">List Clash</button>
-            <button class="button" onclick="showContent('domains')">List wildcard</button>
+            <button class="button" onclick="showContent('domains')">List BUG or wildcard</button>
         </div>
         <div id="vless" class="content active">
             ${vlessConfigs}
