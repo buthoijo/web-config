@@ -202,6 +202,33 @@ export default {
         });
       }
 
+      if (url.pathname === '/checkcustom' && request.method === 'POST') {
+        try {
+          const body = await request.json();
+          const proxies = Array.isArray(body.proxies) ? body.proxies.slice(0, 10) : [];
+          const results = await Promise.all(
+            proxies.map(async (item) => {
+              const data = await checkProxyStatus(item.ip, item.port);
+              return {
+                ip: item.ip,
+                port: item.port,
+                proxyStatus: data && data.proxyip === true ? 'ACTIVE' : 'INACTIVE',
+                delay: data && data.delay ? data.delay : null,
+              };
+            })
+          );
+          return new Response(JSON.stringify(results, null, 2), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json;charset=utf-8' },
+          });
+        } catch (err) {
+          return new Response(JSON.stringify({ error: String(err) }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json;charset=utf-8' },
+          });
+        }
+      }
+
       if (proxyIP) {
         const data = await checkProxyStatus(proxyIP, proxyPort);
         if (data) {
@@ -581,16 +608,43 @@ async function getAllConfigVless(hostName) {
                 ${bugList}
             </ul>
         </div>
-        <div class="footer-checker">
-            <button id="btnCheckAll" class="button" style="padding: 10px 20px; font-size: 13px;" onclick="checkAllProxies()">
-                <i class="fa fa-server"></i> Check All Status
-            </button>
-            <div id="allStatusBox" class="status-box"></div>
+             <div class="footer-checker">
+         <button id="btnCheckAll" class="button" style="padding: 10px 20px; font-size: 13px;" onclick="checkAllProxies()">
+             <i class="fa fa-server"></i> Check All Status
+         </button>
+         <div id="allStatusBox" class="status-box"></div>
+
+         <!-- CEK MANUAL PROXY -->
+         <div style="margin-top: 30px; padding-top: 20px; border-top: 1px dashed rgba(255,255,255,0.2);">
+             <h3 style="color: #00a8ff; margin-bottom: 10px; font-size: 16px;">Cek Manual Proxy (Maksimal 10 Proxy)</h3>
+             <textarea id="manualProxyInput" rows="5" placeholder="Masukkan IP:PORT (1 per baris, maks. 10)&#10;Contoh:&#10;103.150.192.28:443&#10;103.169.206.90:2053" style="width: 100%; max-width: 500px; box-sizing: border-box; background: rgba(0, 0, 0, 0.5); border: 1px solid #00a8ff; border-radius: 8px; color: #f5f5f5; padding: 12px; font-family: 'Courier New', monospace; font-size: 13px; resize: vertical;"></textarea>
+             <br />
+             <button id="btnCheckManual" class="button" style="margin-top: 10px; padding: 10px 20px; font-size: 13px;" onclick="checkManualProxies()">
+                 <i class="fa fa-search"></i> Check Manual Proxy
+             </button>
+             <div id="manualStatusBox" class="status-box"></div>
+         </div>
+     </div>
+            </div>
+        </div>
         </div>
     </div>
-    <div class="watermark">© <a href="https://t.me/CFVPN_Kuncung" target="_blank">kuncung</a></div>
-<div class="watermark">CONVERT <a href="https://singbox.netq.me/" target="_blank">
-convert to singbox bfr/bfm, singbox nekoclash, proxy-openclash, openclash config</a></div>
+
+    <div style="background: rgba(0, 0, 0, 0.85); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 10px; padding: 15px 25px; margin: 20px auto; max-width: 500px; text-align: center;">
+  <div class="watermark" style="margin-top: 0;">Link telegram  © <a href="https://t.me/CFVPN_Kuncung" target="_blank">kuncung</a></div>
+
+  <div class="watermark" style="margin-top: 12px;">
+    Link CONVERT to Clash
+    <a href="https://singbox.netq.me/" target="_blank" style="display: block; margin-top: 6px; line-height: 1.6;">
+      convert to singbox bfr/bfm<br />
+      singbox nekoclash<br />
+      proxy-openclash<br />
+      openclash config
+    </a>
+  </div>
+</div>
+<br /><br />
+
 
     <script>
         const WORKER_HOST = "${hostName}";
@@ -731,6 +785,78 @@ convert to singbox bfr/bfm, singbox nekoclash, proxy-openclash, openclash config
                     btn.disabled = false;
                     btn.innerHTML = '<i class="fa fa-server"></i> Check All Status';
                 });
+        }
+
+        function checkManualProxies() {
+            const input = document.getElementById('manualProxyInput').value.trim();
+            const btn = document.getElementById('btnCheckManual');
+            const box = document.getElementById('manualStatusBox');
+
+            if (!input) {
+                showToast("Masukkan minimal 1 IP:PORT!", "#c0392b");
+                return;
+            }
+
+                     const lines = input.split('\\n').map(l => l.trim()).filter(l => l !== '');
+            if (lines.length > 10) {
+                showToast("Maksimal 10 proxy sekaligus!", "#c0392b");
+                return;
+            }
+
+            const parsedProxies = [];
+            for (const line of lines) {
+                const parts = line.split(':');
+                if (parts.length !== 2 || !parts[0] || isNaN(Number(parts[1]))) {
+                    showToast("Format salah pada: " + line + " (Gunakan IP:PORT)", "#c0392b");
+                    return;
+                }
+                parsedProxies.push({ ip: parts[0].trim(), port: Number(parts[1].trim()) });
+            }
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Checking...';
+            box.style.display = 'block';
+            box.innerHTML = 'Sedang mengecek ' + parsedProxies.length + ' proxy manual...';
+
+            fetch('/checkcustom', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ proxies: parsedProxies })
+            })
+            .then(res => {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            })
+            .then(data => {
+                let html = '';
+                let activeCount = 0;
+
+                data.forEach((info, index) => {
+                    const isActive = info.proxyStatus === 'ACTIVE';
+                    if (isActive) activeCount++;
+                    const badgeClass = isActive ? 'badge-active' : 'badge-inactive';
+                    const statusText = isActive ? 'AKTIF' : 'PROXY MATI';
+                    const delayText = info.delay ? ' (' + info.delay + ')' : '';
+
+                    html += '<div class="status-row">' +
+                        '<span><strong>#' + (index + 1) + '</strong> ' + info.ip + ':' + info.port + '</span>' +
+                        '<span class="' + badgeClass + '">' + statusText + delayText + '</span>' +
+                        '</div>';
+                });
+
+                const summary = '<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #00a8ff; color: #00a8ff; font-weight: bold;">' +
+                    'Dicek: ' + data.length + ' | Aktif: ' + activeCount + ' | Mati: ' + (data.length - activeCount) +
+                    '</div>';
+
+                box.innerHTML = summary + html;
+            })
+            .catch(err => {
+                box.innerHTML = '<div style="color: #e74c3c;">Gagal mengecek proxy: ' + err.message + '</div>';
+            })
+            .finally(() => {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa fa-search"></i> Check Manual Proxy';
+            });
         }
 
         function toggleConfig(button, show, hide) {
