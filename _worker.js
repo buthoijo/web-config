@@ -3,7 +3,7 @@
 import { connect } from 'cloudflare:sockets';
 
 const listBugs = [
-  'investor.fb.com.',
+  'investor.fb.com',
   'help.twitter.com',
   'poe.garena.com',
   'www.udemy.com',
@@ -20,6 +20,7 @@ const listBugs = [
   'support.zoom.us',
   'https://t.me/CFVPN_Kuncung',
 ];
+
 
 const listProxy = [
   { path: '/id1',  proxy: '103.150.192.28',  port: 443,   country: 'ID', isp: 'PT Biznet Gio Nusantara' },
@@ -152,17 +153,6 @@ export default {
         }
       }
 
-      /* Koneksi VLESS WebSocket untuk Proxy Manual (/manual?ip=...&port=...) */
-      if (upgradeHeader === 'websocket' && url.pathname === '/manual') {
-        const manualIp = url.searchParams.get('ip');
-        const manualPort = Number(url.searchParams.get('port')) || 443;
-        if (manualIp) {
-          proxyIP = manualIp.trim();
-          proxyPort = manualPort;
-          return await vlessOverWSHandler(request);
-        }
-      }
-
       if (upgradeHeader === 'websocket' && url.pathname === '/rotate') {
         if (!randomProxy) {
           const entry = await getActiveProxy();
@@ -206,39 +196,6 @@ export default {
             };
           })
         );
-        return new Response(JSON.stringify(results, null, 2), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json;charset=utf-8' },
-        });
-      }
-
-      /* Endpoint Check Proxy Manual Maksimal 10 */
-      if (url.pathname === '/checkmanual') {
-        const listParam = url.searchParams.get('list') || '';
-        const items = listParam
-          .split(/[\n,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 10);
-
-        const results = await Promise.all(
-          items.map(async (item) => {
-            const [ip, portStr] = item.split(':');
-            const port = portStr ? Number(portStr.trim()) : 443;
-            if (!ip || isNaN(port)) {
-              return { raw: item, ip: item, port: '-', proxyStatus: 'INVALID FORMAT', delay: null };
-            }
-            const data = await checkProxyStatus(ip.trim(), port);
-            return {
-              raw: item,
-              ip: ip.trim(),
-              port: port,
-              proxyStatus: data && data.proxyip === true ? 'ACTIVE' : 'INACTIVE',
-              delay: data && data.delay ? data.delay : null,
-            };
-          })
-        );
-
         return new Response(JSON.stringify(results, null, 2), {
           status: 200,
           headers: { 'Content-Type': 'application/json;charset=utf-8' },
@@ -580,29 +537,17 @@ async function getAllConfigVless(hostName) {
         .status-box {
             display: none; margin-top: 20px; text-align: left;
             background: rgba(0, 0, 0, 0.75); border: 1.5px solid #00a8ff;
-            border-radius: 10px; padding: 20px; max-height: 450px; overflow-y: auto;
+            border-radius: 10px; padding: 20px; max-height: 400px; overflow-y: auto;
             font-family: 'Courier New', Courier, monospace; font-size: 13px;
         }
         .status-row {
-            display: flex; justify-content: space-between; align-items: center; padding: 8px 0;
-            border-bottom: 1px solid rgba(255,255,255,0.1); flex-wrap: wrap; gap: 8px;
+            display: flex; justify-content: space-between; padding: 6px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
         }
         .badge-active { color: #2ecc71; font-weight: bold; }
         .badge-inactive { color: #e74c3c; font-weight: bold; }
-        .manual-textarea {
-            width: 100%; max-width: 650px;
-            background: rgba(0, 0, 0, 0.65); color: #f5f5f5;
-            border: 1.5px solid #00a8ff; border-radius: 8px;
-            padding: 12px; font-family: 'Courier New', monospace;
-            font-size: 13px; box-sizing: border-box;
-        }
-        .generated-manual-box {
-            margin-top: 15px; padding: 15px;
-            background: rgba(0, 168, 255, 0.12);
-            border: 1px solid #00a8ff; border-radius: 8px;
-        }
         .watermark {
-            margin-top: 25px; font-size: 0.85rem; color: rgba(255, 255, 255, 0.6);
+            margin-top: 20px; font-size: 0.85rem; color: rgba(255, 255, 255, 0.6);
             font-weight: bold; text-align: center;
         }
         .watermark a { color: #ffa500; text-decoration: none; }
@@ -636,36 +581,19 @@ async function getAllConfigVless(hostName) {
                 ${bugList}
             </ul>
         </div>
-
         <div class="footer-checker">
             <button id="btnCheckAll" class="button" style="padding: 10px 20px; font-size: 13px;" onclick="checkAllProxies()">
                 <i class="fa fa-server"></i> Check All Status
             </button>
             <div id="allStatusBox" class="status-box"></div>
-
-            <hr class="config-divider" />
-
-            <h3 style="color: #00a8ff; font-size: 16px; margin-bottom: 6px; text-transform: uppercase;">
-                Check Proxy Manual (Maksimal 10 Proxy)
-            </h3>
-            <p style="font-size: 12px; color: #ccc; margin-bottom: 12px;">
-                Masukkan daftar <strong>IP:Port</strong> (satu per baris, contoh: <code>103.150.192.28:443</code>)
-            </p>
-            <textarea id="manualProxyInput" class="manual-textarea" rows="5" placeholder="103.150.192.28:443&#10;103.169.206.90:2053"></textarea>
-            <br />
-            <button id="btnCheckManual" class="button" style="margin-top: 12px; padding: 10px 20px; font-size: 13px;" onclick="checkManualProxies()">
-                <i class="fa fa-search"></i> Check Proxy Manual
-            </button>
-            <div id="manualStatusBox" class="status-box"></div>
-            <div id="manualConfigOutput" style="display: none; text-align: left; margin-top: 15px;"></div>
-
-            <div class="watermark">© <a href="https://t.me" target="_blank">kuncung</a></div>
         </div>
     </div>
+    <div class="watermark">© <a href="https://t.me/CFVPN_Kuncung" target="_blank">kuncung</a></div>
+<div class="watermark">CONVERT <a href="https://singbox.netq.me/" target="_blank">
+convert to singbox bfr/bfm, singbox nekoclash, proxy-openclash, openclash config</a></div>
 
     <script>
         const WORKER_HOST = "${hostName}";
-        let activeBugHost = "${hostName}";
 
         function showToast(msg, bg = '#00a8ff') {
             const alertBox = document.createElement('div');
@@ -711,7 +639,6 @@ async function getAllConfigVless(hostName) {
 
         function applyAndCopyBug(bugDomain) {
             const cleanBug = bugDomain.trim();
-            activeBugHost = cleanBug;
 
             navigator.clipboard.writeText(cleanBug).then(() => {
                 showToast("Bug '" + cleanBug + "' disalin & diterapkan ke semua config!");
@@ -743,7 +670,6 @@ async function getAllConfigVless(hostName) {
 
         function resetBug() {
             applyAndCopyBug(WORKER_HOST);
-            activeBugHost = WORKER_HOST;
             document.getElementById('currentBugLabel').textContent = WORKER_HOST + " (Default)";
             showToast("Konfigurasi dikembalikan ke default!");
         }
@@ -792,7 +718,7 @@ async function getAllConfigVless(hostName) {
                             '</div>';
                     });
 
-                    const summary = '<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #00a8ff; font-weight: bold;">' +
+                    const summary = '<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #00a8ff; color: #00a8ff; font-weight: bold;">' +
                         'Total Proxy: ' + entries.length + ' | Active: ' + activeCount + ' | Inactive: ' + (entries.length - activeCount) +
                         '</div>';
 
@@ -804,108 +730,6 @@ async function getAllConfigVless(hostName) {
                 .finally(() => {
                     btn.disabled = false;
                     btn.innerHTML = '<i class="fa fa-server"></i> Check All Status';
-                });
-        }
-
-        function generateClientUUID() {
-            if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-                const r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
-                return v.toString(16);
-            });
-        }
-
-        function generateManualConfig(ip, port) {
-            const uuidTls = generateClientUUID();
-            const uuidNtls = generateClientUUID();
-            const customPath = encodeURIComponent('/manual?ip=' + ip + '&port=' + port);
-            const label = 'Manual-' + ip + '-p' + port;
-
-            const vlessTls = 'vless://' + uuidTls + '@' + activeBugHost + ':443?encryption=none&security=tls&sni=' + activeBugHost + '&fp=randomized&type=ws&host=' + WORKER_HOST + '&path=' + customPath + '#' + label;
-            const vlessNtls = 'vless://' + uuidNtls + '@' + activeBugHost + ':80?path=' + customPath + '&security=none&encryption=none&host=' + WORKER_HOST + '&fp=randomized&type=ws&sni=' + activeBugHost + '#' + label;
-
-            const outBox = document.getElementById('manualConfigOutput');
-            outBox.style.display = 'block';
-            outBox.innerHTML = '<div class="generated-manual-box">' +
-                '<div style="margin-bottom: 10px; color: #2ecc71; font-weight: bold;">Config Generated untuk Proxy: ' + ip + ':' + port + '</div>' +
-                '<div style="margin-bottom: 12px;">' +
-                    '<div style="font-size: 12px; color: #e1b12c; margin-bottom: 4px;"><strong>VLESS TLS (443):</strong></div>' +
-                    '<p class="config" style="margin: 0 0 6px 0;">' + vlessTls + '</p>' +
-                    '<button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i> Copy TLS</button>' +
-                '</div>' +
-                '<div>' +
-                    '<div style="font-size: 12px; color: #e1b12c; margin-bottom: 4px;"><strong>VLESS NTLS (80):</strong></div>' +
-                    '<p class="config" style="margin: 0 0 6px 0;">' + vlessNtls + '</p>' +
-                    '<button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i> Copy NTLS</button>' +
-                '</div>' +
-            '</div>';
-
-            outBox.scrollIntoView({ behavior: 'smooth' });
-            showToast("Config VLESS berhasil dibuat untuk " + ip + ":" + port, "#27ae60");
-        }
-
-        function checkManualProxies() {
-            const inputEl = document.getElementById('manualProxyInput');
-            const btn = document.getElementById('btnCheckManual');
-            const box = document.getElementById('manualStatusBox');
-            const outBox = document.getElementById('manualConfigOutput');
-            outBox.style.display = 'none';
-
-            const lines = inputEl.value
-                .split(/[\n,]+/)
-                .map(s => s.trim())
-                .filter(Boolean);
-
-            if (lines.length === 0) {
-                showToast("Masukkan minimal 1 IP:Port terlebih dahulu!", "#e74c3c");
-                return;
-            }
-            if (lines.length > 10) {
-                showToast("Maksimal 10 proxy! Hanya 10 baris pertama yang akan dicek.", "#f39c12");
-            }
-
-            const limitedList = lines.slice(0, 10).join('\n');
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Checking Manual Proxies...';
-            box.style.display = 'block';
-            box.innerHTML = 'Sedang mengecek ' + Math.min(lines.length, 10) + ' proxy manual, mohon tunggu...';
-
-            fetch('/checkmanual?list=' + encodeURIComponent(limitedList))
-                .then(res => {
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
-                    return res.json();
-                })
-                .then(data => {
-                    let html = '';
-                    let activeCount = 0;
-
-                    data.forEach((info, index) => {
-                        const isActive = info.proxyStatus === 'ACTIVE';
-                        if (isActive) activeCount++;
-                        const badgeClass = isActive ? 'badge-active' : 'badge-inactive';
-                        const delayText = info.delay ? info.delay : (info.proxyStatus === 'INVALID FORMAT' ? 'Format IP:Port salah' : 'Timeout');
-                        const genBtn = isActive
-                            ? '<button class="button" style="border-color: #2ecc71; color: #2ecc71; margin-left: 8px;" onclick="generateManualConfig(\'' + info.ip + '\', \'' + info.port + '\')"><i class="fa fa-bolt"></i> Generate Config</button>'
-                            : '';
-
-                        html += '<div class="status-row">' +
-                            '<span><strong>#' + (index + 1) + '</strong> ' + info.ip + ':' + info.port + '</span>' +
-                            '<span><span class="' + badgeClass + '">' + info.proxyStatus + ' - ' + delayText + '</span>' + genBtn + '</span>' +
-                            '</div>';
-                    });
-
-                    const summary = '<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #00a8ff; font-weight: bold;">' +
-                        'Dicek: ' + data.length + ' | Active: ' + activeCount + ' | Inactive: ' + (data.length - activeCount) +
-                        '</div>';
-
-                    box.innerHTML = summary + html;
-                })
-                .catch(err => {
-                    box.innerHTML = '<div style="color: #e74c3c;">Gagal mengecek proxy: ' + err.message + '</div>';
-                })
-                .finally(() => {
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fa fa-search"></i> Check Proxy Manual';
                 });
         }
 
@@ -1289,19 +1113,24 @@ async function handleUDPOutBound(webSocket, vlessResponseHeader, log) {
     flush(controller) {},
   });
 
+  // Hanya menangani DNS UDP (port 53)
   transformStream.readable
     .pipeTo(
       new WritableStream({
         async write(chunk) {
           try {
-            const resp = await fetch('https://1.1.1', {
+            const dnsUrl = 'https://' + '1.1.1.1' + '/dns-query';
+            const resp = await fetch(dnsUrl, {
               method: 'POST',
-              headers: { 'content-type': 'application/dns-message' },
+              headers: {
+                'content-type': 'application/dns-message',
+              },
               body: chunk,
             });
             const dnsQueryResult = await resp.arrayBuffer();
             const udpSize = dnsQueryResult.byteLength;
             const udpSizeBuffer = new Uint8Array([(udpSize >> 8) & 0xff, udpSize & 0xff]);
+
             if (webSocket.readyState === WS_READY_STATE_OPEN) {
               log(`doh success and dns message length is ${udpSize}`);
               if (isVlessHeaderSent) {
