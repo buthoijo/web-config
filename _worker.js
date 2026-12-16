@@ -21,6 +21,7 @@ const listBugs = [
   'https://t.me/CFVPN_Kuncung',
 ];
 
+
 const listProxy = [
   { path: '/id1',  proxy: '103.150.192.28',  port: 443,   country: 'ID', isp: 'PT Biznet Gio Nusantara' },
   { path: '/id2',  proxy: '103.169.206.90',  port: 2053,  country: 'ID', isp: 'CV Pajar Utama Sejahtera' },
@@ -54,8 +55,6 @@ const listProxy = [
   { path: '/id30', proxy: '8.215.62.115',    port: 4443,  country: 'ID', isp: 'Alibaba Cloud Singapore' },
 ];
 
-/* ====== API CHECKER BARU (c-prx.netlify.app) ====== */
-const proxyCheckBaseUrl = 'https://c-prx.netlify.app/api/v1';
 const ROTATE_INTERVAL_MS = 300000;
 
 let proxyIP;
@@ -64,39 +63,35 @@ let randomProxy;
 let randomProxyPort;
 let lastRandomProxyUpdate = 0;
 
-/* ---------- HELPERS (anti 1101) ---------- */
+/* ====== CEK STATUS PROXY NATIVE CLOUDFLARE (BEBAS ERROR 1001) ====== */
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Cek status proxy via c-prx.netlify.app
- * Request:  GET  https://c-prx.netlify.app/api/v1?ip=1.2.3.4&port=443
- * Response: { proxyip: true/false, delay: "844 ms", asOrganization: "...", ... }
- */
 async function checkProxyStatus(ip, port) {
+  const startTime = Date.now();
   try {
-    const url = `${proxyCheckBaseUrl}?ip=${encodeURIComponent(ip)}&port=${encodeURIComponent(String(port))}`;
-    const resp = await fetchWithTimeout(
-      url,
-      {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-      },
-      8000
-    );
-    if (!resp || !resp.ok) return null;
-    const data = await resp.json().catch(() => null);
-    return data;
-  } catch (_) {
-    return null;
+    const tcpSocket = connect({ hostname: ip, port: Number(port) });
+    await Promise.race([
+      tcpSocket.opened,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 4000)),
+    ]);
+
+    const delay = `${Date.now() - startTime} ms`;
+    tcpSocket.close();
+
+    return {
+      ip: ip,
+      port: port,
+      proxyip: true,
+      delay: delay,
+      asOrganization: 'Cloudflare Direct Socket',
+      colo: { iata: 'CF-EDGE' },
+    };
+  } catch (err) {
+    return {
+      ip: ip,
+      port: port,
+      proxyip: false,
+      delay: null,
+    };
   }
 }
 
@@ -192,6 +187,7 @@ export default {
             results[entry.path] = {
               isp: entry.isp,
               country: entry.country,
+              ip: entry.proxy,
               port: entry.port,
               proxyStatus: data && data.proxyip === true ? 'ACTIVE' : 'INACTIVE',
               delay: data && data.delay ? data.delay : null,
@@ -214,11 +210,7 @@ export default {
             port: data.port || proxyPort,
             proxyStatus: data.proxyip === true ? 'ACTIVE' : 'INACTIVE',
             delay: data.delay || null,
-            asn: data.asn || null,
             asOrganization: data.asOrganization || null,
-            country: data.country || null,
-            countryCode: data.countryCode || null,
-            city: data.city || null,
             colo: data.colo || null,
           };
           return new Response(JSON.stringify(result, null, 2), {
@@ -253,66 +245,72 @@ async function getAllConfigVless(hostName) {
       const { path, port, country, isp } = entry;
       const pathFixed = encodeURIComponent(path);
       const label = `${isp} (${country})-p${port}`;
+      const uuidTls = generateUUIDv4();
+      const uuidNtls = generateUUIDv4();
 
-      const vlessTls = `vless://${generateUUIDv4()}\u0040${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=${pathFixed}#${label}`;
-      const vlessNtls = `vless://${generateUUIDv4()}\u0040${hostName}:80?path=${pathFixed}&security=none&encryption=none&host=${hostName}&fp=randomized&type=ws&sni=${hostName}#${label}`;
+      const vlessTls = `vless://${uuidTls}\u0040${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=${pathFixed}#${label}`;
+      const vlessNtls = `vless://${uuidNtls}\u0040${hostName}:80?path=${pathFixed}&security=none&encryption=none&host=${hostName}&fp=randomized&type=ws&sni=${hostName}#${label}`;
       const vlessTlsFixed = vlessTls.replace(/ /g, '+');
       const vlessNtlsFixed = vlessNtls.replace(/ /g, '+');
 
-      const clashConfTls = `- name: ${label}
-  server: ${hostName}
-  port: 443
-  type: vless
-  uuid: ${generateUUIDv4()}
-  cipher: auto
-  tls: true
-  udp: true
-  skip-cert-verify: true
-  network: ws
-  servername: ${hostName}
-  ws-opts:
-    path: ${path}
-    headers:
-      Host: ${hostName}`;
+      const clashConfTls = [
+        `- name: ${label}`,
+        `  server: ${hostName}`,
+        `  port: 443`,
+        `  type: vless`,
+        `  uuid: ${uuidTls}`,
+        `  cipher: auto`,
+        `  tls: true`,
+        `  udp: true`,
+        `  skip-cert-verify: true`,
+        `  network: ws`,
+        `  servername: ${hostName}`,
+        `  ws-opts:`,
+        `    path: ${path}`,
+        `    headers:`,
+        `      Host: ${hostName}`
+      ].join('\n');
 
-      const clashConfNtls = `- name: ${label}
-  server: ${hostName}
-  port: 80
-  type: vless
-  uuid: ${generateUUIDv4()}
-  cipher: auto
-  tls: false
-  udp: true
-  skip-cert-verify: true
-  network: ws
-  ws-opts:
-    path: ${path}
-    headers:
-      Host: ${hostName}`;
+      const clashConfNtls = [
+        `- name: ${label}`,
+        `  server: ${hostName}`,
+        `  port: 80`,
+        `  type: vless`,
+        `  uuid: ${uuidNtls}`,
+        `  cipher: auto`,
+        `  tls: false`,
+        `  udp: true`,
+        `  skip-cert-verify: true`,
+        `  network: ws`,
+        `  ws-opts:`,
+        `    path: ${path}`,
+        `    headers:`,
+        `      Host: ${hostName}`
+      ].join('\n');
 
       clashConfigs += `
 <div style="display: none;">
-   <textarea id="clashTls${path}">${clashConfTls}</textarea>
- </div>
+   <textarea class="clash-textarea" id="clashTls${path}">${clashConfTls}</textarea>
+</div>
 <div style="display: none;">
-   <textarea id="clashNtls${path}">${clashConfNtls}</textarea>
- </div>
+   <textarea class="clash-textarea" id="clashNtls${path}">${clashConfNtls}</textarea>
+</div>
 <div class="config-section">
     <p><strong>ISP:</strong> ${label}</p>
     <hr />
     <div class="config-toggle">
        <button class="button" onclick="fetchAndDisplayAlert('${path}')">Proxy Status</button>
-        <button class="button" onclick="toggleConfig(this, 'show clash', 'hide clash')">Show Clash</button>
-        <div class="config-content">
+       <button class="button" onclick="toggleConfig(this, 'show clash', 'hide clash')">Show Clash</button>
+       <div class="config-content">
             <div class="config-block">
                 <h3>TLS:</h3>
-                <p class="config">${clashConfTls}</p>
+                <p class="config" id="clashDisplayTls${path}">${clashConfTls}</p>
                 <button class="button" onclick='copyClash("clashTls${path}")'><i class="fa fa-clipboard"></i>Copy</button>
             </div>
             <hr />
             <div class="config-block">
                 <h3>NTLS:</h3>
-                <p class="config">${clashConfNtls}</p>
+                <p class="config" id="clashDisplayNtls${path}">${clashConfNtls}</p>
                 <button class="button" onclick='copyClash("clashNtls${path}")'><i class="fa fa-clipboard"></i>Copy</button>
             </div>
         </div>
@@ -331,14 +329,14 @@ async function getAllConfigVless(hostName) {
         <div class="config-content">
             <div class="config-block">
                 <h3>TLS:</h3>
-                <p class="config">${vlessTlsFixed}</p>
-                <button class="button" onclick='copyToClipboard("${vlessTlsFixed}")'><i class="fa fa-clipboard"></i>Copy</button>
+                <p class="config vless-item" data-template="${vlessTlsFixed}">${vlessTlsFixed}</p>
+                <button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i>Copy</button>
             </div>
             <hr />
             <div class="config-block">
                 <h3>NTLS:</h3>
-                <p class="config">${vlessNtlsFixed}</p>
-                <button class="button" onclick='copyToClipboard("${vlessNtlsFixed}")'><i class="fa fa-clipboard"></i>Copy</button>
+                <p class="config vless-item" data-template="${vlessNtlsFixed}">${vlessNtlsFixed}</p>
+                <button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i>Copy</button>
             </div>
         </div>
     </div>
@@ -347,47 +345,53 @@ async function getAllConfigVless(hostName) {
 `;
     }
 
-    const vlessTlsRotate = `vless://${generateUUIDv4()}\u0040${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=%2Frotate#ROTATE+PROXY`;
-    const vlessNtlsRotate = `vless://${generateUUIDv4()}\u0040${hostName}:80?path=%2Frotate&security=none&encryption=none&host=${hostName}&fp=randomized&type=ws&sni=${hostName}#ROTATE+PROXY`;
+    const uuidRotTls = generateUUIDv4();
+    const uuidRotNtls = generateUUIDv4();
+    const vlessTlsRotate = `vless://${uuidRotTls}\u0040${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=%2Frotate#ROTATE+PROXY`;
+    const vlessNtlsRotate = `vless://${uuidRotNtls}\u0040${hostName}:80?path=%2Frotate&security=none&encryption=none&host=${hostName}&fp=randomized&type=ws&sni=${hostName}#ROTATE+PROXY`;
 
-    const clashConfTlsRotate = `- name: ROTATE PROXY
-  server: ${hostName}
-  port: 443
-  type: vless
-  uuid: ${generateUUIDv4()}
-  cipher: auto
-  tls: true
-  udp: true
-  skip-cert-verify: true
-  network: ws
-  servername: ${hostName}
-  ws-opts:
-    path: /rotate
-    headers:
-      Host: ${hostName}`;
+    const clashConfTlsRotate = [
+      `- name: ROTATE PROXY`,
+      `  server: ${hostName}`,
+      `  port: 443`,
+      `  type: vless`,
+      `  uuid: ${uuidRotTls}`,
+      `  cipher: auto`,
+      `  tls: true`,
+      `  udp: true`,
+      `  skip-cert-verify: true`,
+      `  network: ws`,
+      `  servername: ${hostName}`,
+      `  ws-opts:`,
+      `    path: /rotate`,
+      `    headers:`,
+      `      Host: ${hostName}`
+    ].join('\n');
 
-    const clashConfNtlsRotate = `- name: ROTATE PROXY
-  server: ${hostName}
-  port: 80
-  type: vless
-  uuid: ${generateUUIDv4()}
-  cipher: auto
-  tls: false
-  udp: true
-  skip-cert-verify: true
-  network: ws
-  ws-opts:
-    path: /rotate
-    headers:
-      Host: ${hostName}`;
+    const clashConfNtlsRotate = [
+      `- name: ROTATE PROXY`,
+      `  server: ${hostName}`,
+      `  port: 80`,
+      `  type: vless`,
+      `  uuid: ${uuidRotNtls}`,
+      `  cipher: auto`,
+      `  tls: false`,
+      `  udp: true`,
+      `  skip-cert-verify: true`,
+      `  network: ws`,
+      `  ws-opts:`,
+      `    path: /rotate`,
+      `    headers:`,
+      `      Host: ${hostName}`
+    ].join('\n');
 
     const clashConfigsRotate = `
 <div style="display: none;">
-   <textarea id="clashTls/rotate">${clashConfTlsRotate}</textarea>
- </div>
+   <textarea class="clash-textarea" id="clashTls/rotate">${clashConfTlsRotate}</textarea>
+</div>
 <div style="display: none;">
-   <textarea id="clashNtls/rotate">${clashConfNtlsRotate}</textarea>
- </div>
+   <textarea class="clash-textarea" id="clashNtls/rotate">${clashConfNtlsRotate}</textarea>
+</div>
 <div class="config-section">
     <p><strong>ISP:</strong> ROTATE PROXY (5min) </p>
     <hr />
@@ -396,13 +400,13 @@ async function getAllConfigVless(hostName) {
         <div class="config-content">
             <div class="config-block">
                 <h3>TLS:</h3>
-                <p class="config">${clashConfTlsRotate}</p>
+                <p class="config" id="clashDisplayTls/rotate">${clashConfTlsRotate}</p>
                 <button class="button" onclick='copyClash("clashTls/rotate")'><i class="fa fa-clipboard"></i>Copy</button>
             </div>
             <hr />
             <div class="config-block">
                 <h3>NTLS:</h3>
-                <p class="config">${clashConfNtlsRotate}</p>
+                <p class="config" id="clashDisplayNtls/rotate">${clashConfNtlsRotate}</p>
                 <button class="button" onclick='copyClash("clashNtls/rotate")'><i class="fa fa-clipboard"></i>Copy</button>
             </div>
         </div>
@@ -420,14 +424,14 @@ async function getAllConfigVless(hostName) {
         <div class="config-content">
             <div class="config-block">
                 <h3>TLS:</h3>
-                <p class="config">${vlessTlsRotate}</p>
-                <button class="button" onclick='copyToClipboard("${vlessTlsRotate}")'><i class="fa fa-clipboard"></i>Copy</button>
+                <p class="config vless-item" data-template="${vlessTlsRotate}">${vlessTlsRotate}</p>
+                <button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i>Copy</button>
             </div>
             <hr />
             <div class="config-block">
                 <h3>NTLS:</h3>
-                <p class="config">${vlessNtlsRotate}</p>
-                <button class="button" onclick='copyToClipboard("${vlessNtlsRotate}")'><i class="fa fa-clipboard"></i>Copy</button>
+                <p class="config vless-item" data-template="${vlessNtlsRotate}">${vlessNtlsRotate}</p>
+                <button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i>Copy</button>
             </div>
         </div>
     </div>
@@ -438,7 +442,7 @@ async function getAllConfigVless(hostName) {
     const bugList = listBugs
       .map(
         (bug, index) =>
-          `<li><span class="domain-number">${index + 1}</span> ${bug} <button class="button" onclick='copyToClipboard("${bug}")'><i class="fa fa-clipboard"></i>Copy</button></li>`
+          `<li><span><span class="domain-number">${index + 1}</span> ${bug}</span> <button class="button" onclick='applyAndCopyBug("${bug}")'><i class="fa fa-clipboard"></i>Copy & Apply</button></li>`
       )
       .join('');
 
@@ -449,124 +453,120 @@ async function getAllConfigVless(hostName) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>|| VLESS | CLASH | WORKER ||</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" integrity="sha512-Fo3rlrZj/k7ujTnHg4C+6PCWJ+8zzHcXQjXGp6n5Yh9rX0x5fOdPaOqO+e2X4R5C1aE/BSqPIG+8y3O6APa8w==" crossorigin="anonymous" referrerpolicy="no-referrer" />
+    <link rel="preconnect" href="https://googleapis.com">
+    <link rel="stylesheet" href="https://cloudflare.com" />
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap');
-
+        @import url('https://googleapis.com');
         body {
             margin: 0; padding: 0; font-family: 'Poppins', sans-serif;
-            background: url('https://telegra.ph/file/0b9a4c97f231c8bc33aa9.jpg') no-repeat center center fixed;
+            background: url('https://telegra.ph') no-repeat center center fixed;
             background-size: cover; color: #f5f5f5;
             display: flex; align-items: center; flex-direction: column;
-            min-height: 100vh; overflow: hidden;
+            min-height: 100vh;
         }
         .container {
-            max-width: 1200px; width: 80%; margin-top: 50px;
-            background: rgba(0, 0, 0, 0.5); border-radius: 15px; padding: 30px;
+            max-width: 1200px; width: 85%; margin: 30px auto;
+            background: rgba(0, 0, 0, 0.6); border-radius: 15px; padding: 30px;
             box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-            animation: fadeIn 1s ease-in-out;
-            overflow-y: auto; max-height: 80vh;
         }
         .overlay {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(15, 15, 15, 0.4); z-index: -1;
+            background: rgba(15, 15, 15, 0.45); z-index: -1;
         }
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        .header { text-align: center; margin-bottom: 40px; }
+        .header { text-align: center; margin-bottom: 25px; }
         .header h1 {
-            font-size: 42px; color: #00a8ff; margin: 0;
-            font-weight: 700; text-transform: uppercase; letter-spacing: 4px;
+            font-size: 36px; color: #00a8ff; margin: 0;
+            font-weight: 700; text-transform: uppercase; letter-spacing: 3px;
         }
-        .nav-buttons { display: flex; justify-content: center; margin-bottom: 30px; gap: 20px; }
+        .bug-indicator {
+            text-align: center; margin-bottom: 20px; padding: 10px;
+            background: rgba(0, 168, 255, 0.15); border: 1px solid #00a8ff;
+            border-radius: 8px; font-size: 13px;
+        }
+        .nav-buttons { display: flex; justify-content: center; margin-bottom: 30px; gap: 15px; flex-wrap: wrap; }
         .nav-buttons .button {
             background-color: transparent; border: 2px solid #00a8ff;
-            color: #00a8ff; padding: 6px 12px; font-size: 10px; border-radius: 4px;
+            color: #00a8ff; padding: 8px 16px; font-size: 12px; border-radius: 5px;
             cursor: pointer; transition: all 0.3s ease; text-transform: uppercase; letter-spacing: 1px;
         }
-        .nav-buttons .button:hover { background-color: #00a8ff; color: #fff; transform: scale(1.05); }
-        .content { display: none; opacity: 0; transition: opacity 0.5s ease-in-out; }
-        .content.active { display: block; opacity: 1; }
+        .nav-buttons .button:hover { background-color: #00a8ff; color: #fff; }
+        .content { display: none; }
+        .content.active { display: block; }
         .config-section {
-            background: rgba(255, 255, 255, 0.1); padding: 25px;
-            border-radius: 15px; margin-bottom: 20px; position: relative;
-            animation: slideIn 0.5s ease-in-out;
+            background: rgba(255, 255, 255, 0.08); padding: 20px;
+            border-radius: 12px; margin-bottom: 20px;
         }
-        @keyframes slideIn {
-            from { transform: translateX(-30px); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
-        .config-section h3 { margin-top: 0; color: #e1b12c; font-size: 28px; }
-        .config-section p { color: #f5f5f5; font-size: 16px; }
-        .config-toggle { margin-bottom: 20px; }
-        .config-content { display: none; }
+        .config-section h3 { margin-top: 0; color: #e1b12c; font-size: 20px; }
+        .config-section p { color: #f5f5f5; font-size: 15px; }
+        .config-content { display: none; margin-top: 15px; }
         .config-content.active { display: block; }
         .config-block {
-            margin-bottom: 20px; padding: 15px; border-radius: 10px;
-            background-color: rgba(0, 0, 0, 0.2); transition: background-color 0.3s ease;
+            margin-bottom: 15px; padding: 15px; border-radius: 10px;
+            background-color: rgba(0, 0, 0, 0.3);
         }
-        .config-block h4 { margin-bottom: 8px; color: #f39c12; font-size: 22px; font-weight: 600; }
         .config {
-            background-color: rgba(0, 0, 0, 0.2); padding: 15px; border-radius: 5px;
-            border: 2px solid #00a8ff; color: #f5f5f5; word-wrap: break-word;
-            white-space: pre-wrap; font-family: 'Courier New', Courier, monospace; font-size: 15px;
+            background-color: rgba(0, 0, 0, 0.35); padding: 12px; border-radius: 5px;
+            border: 1px solid #00a8ff; color: #f5f5f5; word-wrap: break-word;
+            white-space: pre-wrap; font-family: 'Courier New', Courier, monospace; font-size: 13px;
         }
         .button {
-            background-color: transparent; border: 2px solid #00a8ff; color: #00a8ff;
-            padding: 4px 8px; font-size: 8px; border-radius: 3px; cursor: pointer;
+            background-color: transparent; border: 1.5px solid #00a8ff; color: #00a8ff;
+            padding: 6px 12px; font-size: 11px; border-radius: 4px; cursor: pointer;
             display: inline-flex; align-items: center; justify-content: center;
-            transition: all 0.3s ease; text-transform: uppercase; letter-spacing: 1.5px; margin-right: 4px;
+            transition: all 0.3s ease; text-transform: uppercase; letter-spacing: 1px; margin-right: 6px;
         }
-        .button i { margin-right: 3px; }
-        .button:hover { background-color: #00a8ff; color: #fff; transform: scale(1.0); }
+        .button i { margin-right: 5px; }
+        .button:hover { background-color: #00a8ff; color: #fff; }
         .config-divider {
             border: none; height: 1px;
-            background: linear-gradient(to right, transparent, #fff, transparent); margin: 40px 0;
+            background: linear-gradient(to right, transparent, rgba(255,255,255,0.4), transparent); margin: 25px 0;
         }
-        .watermark {
-            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
-            font-size: 0.8rem; color: rgba(255, 255, 255, 0.5);
-            text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5); font-weight: bold; text-align: center;
-        }
-        .watermark a { color: #ffa500; text-decoration: none; font-weight: bold; }
-        .watermark a:hover { color: #ffa500; }
         .domain-list {
-            color: #f5f5f5; font-size: 10px; list-style: none; padding-left: 0;
-            animation: slideIn 0.5s ease-in-out;
+            color: #f5f5f5; font-size: 13px; list-style: none; padding-left: 0;
         }
         .domain-list li {
-            background: rgba(255, 255, 255, 0.1); padding: 6px 12px; border-radius: 6px;
-            margin-bottom: 8px; position: relative; display: flex;
-            justify-content: space-between; align-items: center; transition: transform 0.3s ease;
-        }
-        .domain-list li:hover { transform: translateX(8px); }
-        .domain-list li::before {
-            font-family: "Font Awesome 5 Free"; font-weight: 650;
-            position: absolute; left: -25px; top: 50%; transform: translateY(-50%); color: #00a8ff;
+            background: rgba(255, 255, 255, 0.08); padding: 10px 15px; border-radius: 8px;
+            margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
         }
         .domain-number { font-weight: bold; color: #00a8ff; margin-right: 10px; }
-        @media (max-width: 768px) {
-            .header h1 { font-size: 32px; }
-            .config-section h3 { font-size: 24px; }
-            .config-block h4 { font-size: 20px; }
-            .domain-list { font-size: 10px; }
+        .footer-checker {
+            margin-top: 40px; padding-top: 25px; border-top: 1px solid rgba(255,255,255,0.2);
+            text-align: center;
         }
+        .status-box {
+            display: none; margin-top: 20px; text-align: left;
+            background: rgba(0, 0, 0, 0.75); border: 1.5px solid #00a8ff;
+            border-radius: 10px; padding: 20px; max-height: 400px; overflow-y: auto;
+            font-family: 'Courier New', Courier, monospace; font-size: 13px;
+        }
+        .status-row {
+            display: flex; justify-content: space-between; padding: 6px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .badge-active { color: #2ecc71; font-weight: bold; }
+        .badge-inactive { color: #e74c3c; font-weight: bold; }
+        .watermark {
+            margin-top: 20px; font-size: 0.85rem; color: rgba(255, 255, 255, 0.6);
+            font-weight: bold; text-align: center;
+        }
+        .watermark a { color: #ffa500; text-decoration: none; }
     </style>
 </head>
 <body>
     <div class="overlay"></div>
     <div class="container">
         <div class="header">
-            <h1>VLESS CLASH subdomain CLOUDFLARE</h1>
+            <h1>VLESS CLASH CLOUDFLARE</h1>
+        </div>
+        <div class="bug-indicator">
+            <strong>Active Server/Bug:</strong> <span id="currentBugLabel">${hostName} (Default)</span>
+            <button class="button" style="margin-left: 10px;" onclick="resetBug()">Reset Default</button>
         </div>
         <div class="nav-buttons">
-            <button class="button" onclick="showContent('vless')">List vless</button>
+            <button class="button" onclick="showContent('vless')">List Vless</button>
             <button class="button" onclick="showContent('clash')">List Clash</button>
-            <button class="button" onclick="showContent('domains')">List BUG or wildcard</button>
+            <button class="button" onclick="showContent('domains')">List BUG or Wildcard</button>
         </div>
         <div id="vless" class="content active">
             ${vlessConfigs}
@@ -581,91 +581,156 @@ async function getAllConfigVless(hostName) {
                 ${bugList}
             </ul>
         </div>
+        <div class="footer-checker">
+            <button id="btnCheckAll" class="button" style="padding: 10px 20px; font-size: 13px;" onclick="checkAllProxies()">
+                <i class="fa fa-server"></i> Check All Status
+            </button>
+            <div id="allStatusBox" class="status-box"></div>
+        </div>
     </div>
-    <div class="watermark">© <a href="https://t.me/CFVPN_Kuncung" target="_blank">kuncung</a></div>
+    <div class="watermark">© <a href="https://t.me" target="_blank">kuncung</a></div>
 
     <script>
+        const WORKER_HOST = "${hostName}";
+
+        function showToast(msg, bg = '#00a8ff') {
+            const alertBox = document.createElement('div');
+            alertBox.textContent = msg;
+            alertBox.style.position = 'fixed';
+            alertBox.style.bottom = '20px';
+            alertBox.style.right = '20px';
+            alertBox.style.backgroundColor = bg;
+            alertBox.style.color = '#fff';
+            alertBox.style.padding = '10px 20px';
+            alertBox.style.borderRadius = '6px';
+            alertBox.style.boxShadow = '0 4px 10px rgba(0,0,0,0.3)';
+            alertBox.style.zIndex = '9999';
+            alertBox.style.opacity = '0';
+            alertBox.style.transition = 'opacity 0.3s ease-in-out';
+            document.body.appendChild(alertBox);
+            setTimeout(() => { alertBox.style.opacity = '1'; }, 50);
+            setTimeout(() => {
+                alertBox.style.opacity = '0';
+                setTimeout(() => { document.body.removeChild(alertBox); }, 400);
+            }, 2500);
+        }
+
         function showContent(contentId) {
             const contents = document.querySelectorAll('.content');
             contents.forEach(content => content.classList.remove('active'));
             document.getElementById(contentId).classList.add('active');
         }
-        function salinTeks() {
-            var teks = document.getElementById('teksAsli');
-            teks.select(); document.execCommand('copy'); alert('Teks telah disalin.');
-        }
-        function copyClash(elementId) {
-            const text = document.getElementById(elementId).textContent;
+
+        function copyFromPrevP(button) {
+            const text = button.previousElementSibling.textContent.trim();
             navigator.clipboard.writeText(text).then(() => {
-                const alertBox = document.createElement('div');
-                alertBox.textContent = "Copied to clipboard!";
-                alertBox.style.position = 'fixed';
-                alertBox.style.bottom = '20px';
-                alertBox.style.right = '20px';
-                alertBox.style.backgroundColor = '#00a8ff';
-                alertBox.style.color = '#fff';
-                alertBox.style.padding = '10px 20px';
-                alertBox.style.borderRadius = '5px';
-                alertBox.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                alertBox.style.opacity = '0';
-                alertBox.style.transition = 'opacity 0.5s ease-in-out';
-                document.body.appendChild(alertBox);
-                setTimeout(() => { alertBox.style.opacity = '1'; }, 100);
-                setTimeout(() => {
-                    alertBox.style.opacity = '0';
-                    setTimeout(() => { document.body.removeChild(alertBox); }, 500);
-                }, 2000);
-            }).catch((err) => { console.error("Failed to copy to clipboard:", err); });
+                showToast("Config copied to clipboard!");
+            });
         }
+
+        function copyClash(elementId) {
+            const text = document.getElementById(elementId).value;
+            navigator.clipboard.writeText(text).then(() => {
+                showToast("Clash config copied to clipboard!");
+            });
+        }
+
+        function applyAndCopyBug(bugDomain) {
+            const cleanBug = bugDomain.trim();
+
+            navigator.clipboard.writeText(cleanBug).then(() => {
+                showToast("Bug '" + cleanBug + "' disalin & diterapkan ke semua config!");
+            });
+
+            document.getElementById('currentBugLabel').textContent = cleanBug;
+
+            document.querySelectorAll('.vless-item').forEach(el => {
+                const original = el.getAttribute('data-template');
+                let updated = original.replace('@' + WORKER_HOST + ':', '@' + cleanBug + ':');
+                updated = updated.replace('sni=' + WORKER_HOST, 'sni=' + cleanBug);
+                el.textContent = updated;
+            });
+
+            document.querySelectorAll('.clash-textarea').forEach(ta => {
+                if (!ta.getAttribute('data-original')) {
+                    ta.setAttribute('data-original', ta.value);
+                }
+                let updated = ta.getAttribute('data-original');
+                updated = updated.replace('server: ' + WORKER_HOST, 'server: ' + cleanBug);
+                updated = updated.replace('servername: ' + WORKER_HOST, 'servername: ' + cleanBug);
+                ta.value = updated;
+
+                const displayId = ta.id.replace('clashTls', 'clashDisplayTls').replace('clashNtls', 'clashDisplayNtls');
+                const displayEl = document.getElementById(displayId);
+                if (displayEl) displayEl.textContent = updated;
+            });
+        }
+
+        function resetBug() {
+            applyAndCopyBug(WORKER_HOST);
+            document.getElementById('currentBugLabel').textContent = WORKER_HOST + " (Default)";
+            showToast("Konfigurasi dikembalikan ke default!");
+        }
+
         function fetchAndDisplayAlert(path) {
+            showToast("Checking " + path + "...", "#f39c12");
             fetch(path).then(response => {
                 if (!response.ok) throw new Error('HTTP error! Status: ' + response.status);
                 return response.json();
             }).then(data => {
-                const proxyStatus = data.proxyStatus || "Unknown status";
+                const proxyStatus = data.proxyStatus || "Unknown";
                 const delay = data.delay ? ' (' + data.delay + ')' : '';
-                const alertBox = document.createElement('div');
-                alertBox.textContent = 'Proxy Status: ' + proxyStatus + delay;
-                alertBox.style.position = 'fixed';
-                alertBox.style.bottom = '20px';
-                alertBox.style.right = '20px';
-                alertBox.style.backgroundColor = '#00a8ff';
-                alertBox.style.color = '#fff';
-                alertBox.style.padding = '10px 20px';
-                alertBox.style.borderRadius = '5px';
-                alertBox.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                alertBox.style.opacity = '0';
-                alertBox.style.transition = 'opacity 0.5s ease-in-out';
-                document.body.appendChild(alertBox);
-                setTimeout(() => { alertBox.style.opacity = '1'; }, 100);
-                setTimeout(() => {
-                    alertBox.style.opacity = '0';
-                    setTimeout(() => { document.body.removeChild(alertBox); }, 500);
-                }, 2000);
-            }).catch(() => { alert("Failed to fetch data or invalid response."); });
+                const bg = proxyStatus === 'ACTIVE' ? '#27ae60' : '#c0392b';
+                showToast(path + ' -> ' + proxyStatus + delay, bg);
+            }).catch(() => {
+                showToast("Failed to check status.", "#c0392b");
+            });
         }
-        function copyToClipboard(text) {
-            navigator.clipboard.writeText(text).then(() => {
-                const alertBox = document.createElement('div');
-                alertBox.textContent = "Copied to clipboard!";
-                alertBox.style.position = 'fixed';
-                alertBox.style.bottom = '20px';
-                alertBox.style.right = '20px';
-                alertBox.style.backgroundColor = '#00a8ff';
-                alertBox.style.color = '#fff';
-                alertBox.style.padding = '10px 20px';
-                alertBox.style.borderRadius = '5px';
-                alertBox.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                alertBox.style.opacity = '0';
-                alertBox.style.transition = 'opacity 0.5s ease-in-out';
-                document.body.appendChild(alertBox);
-                setTimeout(() => { alertBox.style.opacity = '1'; }, 100);
-                setTimeout(() => {
-                    alertBox.style.opacity = '0';
-                    setTimeout(() => { document.body.removeChild(alertBox); }, 500);
-                }, 2000);
-            }).catch((err) => { console.error("Failed to copy to clipboard:", err); });
+
+        function checkAllProxies() {
+            const btn = document.getElementById('btnCheckAll');
+            const box = document.getElementById('allStatusBox');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Checking All Proxies...';
+            box.style.display = 'block';
+            box.innerHTML = 'Sedang mengecek seluruh 30 server proxy, mohon tunggu sekitar 4 detik...';
+
+            fetch('/allstatus')
+                .then(res => {
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    return res.json();
+                })
+                .then(data => {
+                    let html = '';
+                    let activeCount = 0;
+                    const entries = Object.entries(data);
+
+                    entries.forEach(([path, info]) => {
+                        const isActive = info.proxyStatus === 'ACTIVE';
+                        if (isActive) activeCount++;
+                        const badgeClass = isActive ? 'badge-active' : 'badge-inactive';
+                        const delayText = info.delay ? info.delay : 'Timeout';
+                        html += '<div class="status-row">' +
+                            '<span><strong>[' + path + ']</strong> ' + info.isp + ' (' + info.ip + ':' + info.port + ')</span>' +
+                            '<span class="' + badgeClass + '">' + info.proxyStatus + ' - ' + delayText + '</span>' +
+                            '</div>';
+                    });
+
+                    const summary = '<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #00a8ff; color: #00a8ff; font-weight: bold;">' +
+                        'Total Proxy: ' + entries.length + ' | Active: ' + activeCount + ' | Inactive: ' + (entries.length - activeCount) +
+                        '</div>';
+
+                    box.innerHTML = summary + html;
+                })
+                .catch(err => {
+                    box.innerHTML = '<div style="color: #e74c3c;">Gagal memuat status: ' + err.message + '</div>';
+                })
+                .finally(() => {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fa fa-server"></i> Check All Status';
+                });
         }
+
         function toggleConfig(button, show, hide) {
             const configContent = button.nextElementSibling;
             if (configContent.classList.contains('active')) {
@@ -1051,7 +1116,7 @@ async function handleUDPOutBound(webSocket, vlessResponseHeader, log) {
       new WritableStream({
         async write(chunk) {
           try {
-            const resp = await fetch('https://1.1.1.1/dns-query', {
+            const resp = await fetch('https://1.1.1', {
               method: 'POST',
               headers: { 'content-type': 'application/dns-message' },
               body: chunk,
