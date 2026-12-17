@@ -167,8 +167,8 @@ export default {
         return await vlessOverWSHandler(request);
       }
 
-      for (const entry of listProxy) {
-        if (url.pathname === entry.path) {
+            for (const entry of listProxy) {
+        if (url.pathname === entry.path || url.pathname.startsWith(entry.path + '/')) {
           proxyIP = entry.proxy;
           proxyPort = entry.port;
           break;
@@ -178,6 +178,11 @@ export default {
       if (upgradeHeader === 'websocket' && proxyIP) {
         return await vlessOverWSHandler(request);
       }
+
+      const contentType = request.headers.get('content-type') || '';
+      if (contentType.startsWith('application/grpc') && proxyIP) {
+        return await vlessOverGRPCHandler(request);
+      }         
 
       if (url.pathname === '/allstatus') {
         const results = {};
@@ -265,8 +270,10 @@ function escapeHtml(s) {
 
 async function getAllConfigVless(hostName) {
   try {
-    let vlessConfigs = '';
+            let vlessConfigs = '';
     let clashConfigs = '';
+    let grpcConfigs = '';
+    const defaultBug = listBugs[0]; // Mengambil bug pertama sebagai Wildcard default
 
     for (const entry of listProxy) {
       const { path, port, country, isp } = entry;
@@ -370,7 +377,29 @@ async function getAllConfigVless(hostName) {
 </div>
 <hr class="config-divider" />
 `;
-    }
+             const uuidGrpc = generateUUIDv4();
+      const serviceNameClean = path.replace(/^\//, ''); // Menghapus tanda '/' di depan (misal: /id1 -> id1)
+      const vlessGrpcWildcard = `vless://${uuidGrpc}\u0040${defaultBug}:443?encryption=none&security=tls&sni=${defaultBug}.${hostName}&fp=randomized&type=grpc&serviceName=${serviceNameClean}#${label}-gRPC`.replace(/ /g, '+');
+
+      grpcConfigs += `
+<div class="config-section">
+    <p><strong>ISP:</strong> ${label} (gRPC Wildcard)</p>
+    <hr />
+    <div class="config-toggle">
+        <button class="button" onclick="fetchAndDisplayAlert('${path}')">Proxy Status</button>
+        <button class="button" onclick="toggleConfig(this, 'show grpc', 'hide grpc')">Show gRPC</button>
+        <div class="config-content">
+            <div class="config-block">
+                <h3>VLESS gRPC (TLS + Wildcard):</h3>
+                <p class="config grpc-item" data-host="${hostName}" data-template="${vlessGrpcWildcard}">${vlessGrpcWildcard}</p>
+                <button class="button" onclick="copyFromPrevP(this)"><i class="fa fa-clipboard"></i>Copy</button>
+            </div>
+        </div>
+    </div>
+</div>
+<hr class="config-divider" />
+`;
+   }
 
     const uuidRotTls = generateUUIDv4();
     const uuidRotNtls = generateUUIDv4();
@@ -479,7 +508,7 @@ async function getAllConfigVless(hostName) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>|| VLESS | CLASH | WORKER ||</title>
+    <title>|| VLESS | CLASH | GRPC | WORKER ||</title>
     <link rel="preconnect" href="https://googleapis.com">
     <link rel="stylesheet" href="https://cloudflare.com" />
     <style>
@@ -584,17 +613,20 @@ async function getAllConfigVless(hostName) {
     <div class="overlay"></div>
     <div class="container">
         <div class="header">
-            <h1>VLESS CLASH CLOUDFLARE</h1>
+            <h1>VLESS CLASH GRPC CLOUDFLARE</h1>
         </div>
         <div class="bug-indicator">
             <strong>Active Server/Bug:</strong> <span id="currentBugLabel">${hostName} (Default)</span>
             <button class="button" style="margin-left: 10px;" onclick="resetBug()">Reset Default</button>
         </div>
-        <div class="nav-buttons">
+        
+                <div class="nav-buttons">
             <button class="button" onclick="showContent('vless')">List Vless</button>
             <button class="button" onclick="showContent('clash')">List Clash</button>
+            <button class="button" onclick="showContent('grpc')">List gRPC</button>
             <button class="button" onclick="showContent('domains')">List BUG or Wildcard</button>
         </div>
+
         <div id="vless" class="content active">
             ${vlessConfigs}
             ${vlessConfigsRotate}
@@ -603,11 +635,18 @@ async function getAllConfigVless(hostName) {
             ${clashConfigs}
             ${clashConfigsRotate}
         </div>
+                <div id="grpc" class="content">
+            <div style="background: rgba(0, 168, 255, 0.15); border: 1px solid #00a8ff; border-radius: 8px; padding: 12px; margin-bottom: 20px; font-size: 13px; text-align: center;">
+                <strong>Info gRPC:</strong> Konfigurasi gRPC di bawah ini otomatis menggunakan mode <strong>Wildcard</strong> (pilih bug di tab <em>List BUG or Wildcard</em> untuk mengganti subdomainnya).
+            </div>
+            ${grpcConfigs}
+        </div>
         <div id="domains" class="content">
             <ul class="domain-list">
                 ${bugList}
             </ul>
         </div>
+
              <div class="footer-checker">
          <button id="btnCheckAll" class="button" style="padding: 10px 20px; font-size: 13px;" onclick="checkAllProxies()">
              <i class="fa fa-server"></i> Check All Status
@@ -704,6 +743,15 @@ async function getAllConfigVless(hostName) {
                 const original = el.getAttribute('data-template');
                 let updated = original.replace('@' + WORKER_HOST + ':', '@' + cleanBug + ':');
                 updated = updated.replace('sni=' + WORKER_HOST, 'sni=' + cleanBug);
+                el.textContent = updated;
+            });
+
+            document.querySelectorAll('.grpc-item').forEach(el => {
+                const original = el.getAttribute('data-template');
+                const workerHost = el.getAttribute('data-host');
+                // Ganti IP/Bug tujuan setelah @ dan ubah SNI menjadi format Wildcard (bug.workerHost)
+                let updated = original.replace(/@[^:]+:/, '@' + cleanBug + ':');
+                updated = updated.replace(/sni=[^&]+/, 'sni=' + cleanBug + '.' + workerHost);
                 el.textContent = updated;
             });
 
@@ -1285,4 +1333,243 @@ async function handleUDPOutBound(webSocket, vlessResponseHeader, log) {
       writer.write(chunk).catch((e) => log('udp write error', e));
     },
   };
+}
+
+/* ---------- VLESS OVER gRPC (HTTP/2) ---------- */
+
+async function vlessOverGRPCHandler(request) {
+  try {
+    if (!request.body) {
+      return new Response('Missing gRPC request body', { status: 400 });
+    }
+
+    const log = (info, event) => {
+      console.log(`[gRPC] ${info}`, event || '');
+    };
+
+    const { readable, writable } = new TransformStream();
+    const grpcWriter = writable.getWriter();
+
+    let remoteSocketWrapper = { value: null };
+    let udpStreamWrite = null;
+    let isDns = false;
+    let grpcBuffer = new Uint8Array(0);
+    let vlessResponseHeader = null;
+
+    const sendGrpcFrame = async (payloadBytes) => {
+      const varintLen = encodeVarint(payloadBytes.byteLength);
+      const protoPayload = new Uint8Array(1 + varintLen.length + payloadBytes.byteLength);
+      protoPayload[0] = 0x0a;
+      protoPayload.set(varintLen, 1);
+      protoPayload.set(payloadBytes, 1 + varintLen.length);
+
+      const frame = new Uint8Array(5 + protoPayload.byteLength);
+      frame[0] = 0x00;
+      new DataView(frame.buffer).setUint32(1, protoPayload.byteLength, false);
+      frame.set(protoPayload, 5);
+
+      await grpcWriter.write(frame);
+    };
+
+    (async () => {
+      const reader = request.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const merged = new Uint8Array(grpcBuffer.length + value.length);
+          merged.set(grpcBuffer);
+          merged.set(value, grpcBuffer.length);
+          grpcBuffer = merged;
+
+          while (grpcBuffer.length >= 5) {
+            const msgLen = new DataView(
+              grpcBuffer.buffer,
+              grpcBuffer.byteOffset + 1,
+              4
+            ).getUint32(0, false);
+
+            if (grpcBuffer.length < 5 + msgLen) break;
+
+            const protoFrame = grpcBuffer.slice(5, 5 + msgLen);
+            grpcBuffer = grpcBuffer.slice(5 + msgLen);
+
+            const rawChunk = decodeProtobufPayload(protoFrame);
+            if (!rawChunk || rawChunk.byteLength === 0) continue;
+
+            if (isDns && udpStreamWrite) {
+              udpStreamWrite(rawChunk);
+              continue;
+            }
+
+            if (remoteSocketWrapper.value) {
+              const writer = remoteSocketWrapper.value.writable.getWriter();
+              await writer.write(rawChunk);
+              writer.releaseLock();
+              continue;
+            }
+
+            const {
+              hasError,
+              message,
+              portRemote = 443,
+              addressRemote = '',
+              rawDataIndex,
+              vlessVersion = new Uint8Array([0, 0]),
+              isUDP,
+            } = processVlessHeader(rawChunk.buffer);
+
+            if (hasError) throw new Error(message);
+
+            if (isUDP) {
+              if (portRemote === 53) {
+                isDns = true;
+              } else {
+                throw new Error('UDP proxy only enable for DNS port 53');
+              }
+            }
+
+            vlessResponseHeader = new Uint8Array([vlessVersion[0], 0]);
+            const rawClientData = rawChunk.slice(rawDataIndex);
+
+            if (isDns) {
+              const pseudoWS = {
+                readyState: WS_READY_STATE_OPEN,
+                send: async (data) => {
+                  const buf = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer || data);
+                  await sendGrpcFrame(buf);
+                },
+              };
+              const { write } = await handleUDPOutBound(pseudoWS, vlessResponseHeader, log);
+              udpStreamWrite = write;
+              udpStreamWrite(rawClientData);
+              continue;
+            }
+
+            await handleTCPOutBoundGRPC(
+              remoteSocketWrapper,
+              addressRemote,
+              portRemote,
+              rawClientData,
+              vlessResponseHeader,
+              sendGrpcFrame,
+              grpcWriter,
+              log
+            );
+          }
+        }
+      } catch (err) {
+        log('gRPC stream error', err);
+      } finally {
+        try {
+          await grpcWriter.close();
+        } catch (_) {}
+      }
+    })();
+
+    return new Response(readable, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/grpc',
+        'grpc-status': '0',
+      },
+    });
+  } catch (err) {
+    return new Response('gRPC handler error: ' + String(err), { status: 500 });
+  }
+}
+
+async function handleTCPOutBoundGRPC(
+  remoteSocket,
+  addressRemote,
+  portRemote,
+  rawClientData,
+  vlessResponseHeader,
+  sendGrpcFrame,
+  grpcWriter,
+  log
+) {
+  async function connectAndWrite(address, port) {
+    const tcpSocket = connect({ hostname: address, port });
+    remoteSocket.value = tcpSocket;
+    log(`gRPC connected to ${address}:${port}`);
+    const writer = tcpSocket.writable.getWriter();
+    await writer.write(rawClientData);
+    writer.releaseLock();
+    return tcpSocket;
+  }
+
+  async function pipeRemoteToGrpc(tcpSocket, allowRetry) {
+    let hasIncomingData = false;
+    let headerToSend = vlessResponseHeader;
+
+    await tcpSocket.readable
+      .pipeTo(
+        new WritableStream({
+          async write(chunk) {
+            hasIncomingData = true;
+            const dataBytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+            if (headerToSend) {
+              const combined = new Uint8Array(headerToSend.length + dataBytes.length);
+              combined.set(headerToSend);
+              combined.set(dataBytes, headerToSend.length);
+              headerToSend = null;
+              await sendGrpcFrame(combined);
+            } else {
+              await sendGrpcFrame(dataBytes);
+            }
+          },
+          close() {
+            try { grpcWriter.close(); } catch (_) {}
+          },
+          abort() {
+            try { grpcWriter.close(); } catch (_) {}
+          },
+        })
+      )
+      .catch((err) => {
+        log('pipeRemoteToGrpc error', err);
+      });
+
+    if (!hasIncomingData && allowRetry) {
+      const targetAddress = proxyIP || addressRemote;
+      const targetPort = proxyPort || portRemote;
+      const retrySocket = await connectAndWrite(targetAddress, targetPort);
+      await pipeRemoteToGrpc(retrySocket, false);
+    }
+  }
+
+  try {
+    const tcpSocket = await connectAndWrite(addressRemote, portRemote);
+    pipeRemoteToGrpc(tcpSocket, true);
+  } catch (err) {
+    log('gRPC initial connect error', err);
+    try { await grpcWriter.close(); } catch (_) {}
+  }
+}
+
+function encodeVarint(value) {
+  const bytes = [];
+  while (value > 0x7f) {
+    bytes.push((value & 0x7f) | 0x80);
+    value >>>= 7;
+  }
+  bytes.push(value & 0x7f);
+  return new Uint8Array(bytes);
+}
+
+function decodeProtobufPayload(protoBytes) {
+  if (!protoBytes || protoBytes.length < 2) return null;
+  if (protoBytes[0] !== 0x0a) return protoBytes;
+  let offset = 1;
+  let length = 0;
+  let shift = 0;
+  while (offset < protoBytes.length) {
+    const b = protoBytes[offset++];
+    length |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) break;
+    shift += 7;
+  }
+  return protoBytes.slice(offset, offset + length);
 }
