@@ -18,6 +18,18 @@ atau seperti ini path:
 /192.9.190.80=23862
 
 --------------------------------------
+sudah ada menu= Cek Manual Proxy (Maksimal 10 Proxy)
+
+jadi anda bisa cek proxy dan port disitu, jika status aktif,
+
+tinggal copy dan masukan pada bagian path, di apk exlave, v2rayNG, httpcustom, dark + apk, dll.
+
+--------------------------------------
+jika mengganti proxy dan port pada script _worker.js, terlalu lama, karena harus men_Deploy ulang di cloudflare.
+
+lebih baik edit/ganti path pada config di apk vless nya saja.
+
+--------------------------------------
 untuk GRPC, harus dengan subdomain wildcard.
 
 --------------------------------------
