@@ -12,6 +12,6 @@
   "license": "ISC",
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20230710.1",
-    "wrangler": "^4.170.1"
+    "wrangler": "^4.175.0"
   }
 }
