@@ -42,6 +42,18 @@ jika versi 4.174.0, maka pada bagian package.json, harus di ganti jadi=
 "wrangler": "^4.174.0"
 
 --------------------------------------
+jika memakai config buatan sendiri, masuk ke website worker anda,sdh tentu tidak bisa.
+
+di cloudflare harus bikin 2 website worker, misal worker web-config dan web worker simple vless.
+
+config dari web worker web-config untuk melihat web simple vless.
+
+config dari web simple vless untuk melihat web worker web-config
+
+begitu, harus di balik.
+
+--------------------------------------
+--------------------------------------
 untuk menambahkan subdomain tonton video ini:
 https://youtu.be/rosf4E452uY?si=epoDKa1FgjxHkxNn
 
