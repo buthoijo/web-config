@@ -38,8 +38,22 @@ note: untuk config Clash, gunakan kentang clash apk atau clash apk
 --------------------------------------
 nanti jika deploy failed, dilihat pada log di cloudflare itu, wranglernya menunjukkan versi berapa.
 
-jika versi 4.174.0, maka pada bagian package.json, harus di ganti jadi=
-"wrangler": "^4.174.0"
+> di package json, jika gagal deploy, lihat di log deploy, 
+
++ @cloudflare/workers-types@4.20260702.1 (v5.20261225.1 available)
+
++ wrangler@4.177.0
+
+> ubah pada bagian types workers= 
+@cloudflare/workers-types@5.20261225.1
+
+> wrangler terbaru versi berapa, 
+> misal= 4.177.0 lalu  ubah di package.json jadi=
+
+> "wrangler": "^4.177.0"
+> ulangi lagi deploy-nya.
+
+====================================
 
 --------------------------------------
 jika memakai config buatan sendiri, masuk ke website worker anda,sdh tentu tidak bisa.
